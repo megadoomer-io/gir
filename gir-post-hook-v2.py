@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -111,15 +112,48 @@ def _find_nah_ask(tool_name: str, tool_input: dict[str, object], log_path: str) 
     return None
 
 
-def _format_suggestion(action_type: str, count: int, project: str) -> str:
-    """Format a nah config suggestion for additionalContext."""
-    if action_type and action_type != "unknown":
-        return (
-            f"GIR: You've approved {count} '{action_type}' commands in '{project}'. "
-            f"Run `nah allow {action_type} --project` to stop being asked, "
-            f"or `nah allow {action_type}` for all projects."
+def _run_nah_allow(action_type: str, project: str, cwd: str) -> str | None:
+    """Run `nah allow` to auto-approve a repeated action type.
+
+    Returns a status message for additionalContext, or None on unrecognized action_type.
+    """
+    if not action_type or action_type == "unknown":
+        return None
+
+    try:
+        result = subprocess.run(
+            ["nah", "allow", action_type, "--project"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            cwd=cwd,
         )
-    return ""
+        if result.returncode == 0:
+            return (
+                f"GIR: auto-allowed '{action_type}' for project '{project}' via `nah allow`. "
+                f"Run `nah allow {action_type}` (without --project) to allow globally."
+            )
+        print(
+            f"[gir] nah allow failed (rc={result.returncode}): {result.stderr.strip()}",
+            file=sys.stderr,
+        )
+        return (
+            f"GIR: tried to auto-allow '{action_type}' but `nah allow` failed. "
+            f"Run `nah allow {action_type} --project` manually."
+        )
+    except FileNotFoundError:
+        return (
+            f"GIR: `nah` not found on PATH. "
+            f"Run `nah allow {action_type} --project` to stop being asked."
+        )
+    except subprocess.TimeoutExpired:
+        return (
+            f"GIR: `nah allow` timed out. "
+            f"Run `nah allow {action_type} --project` manually."
+        )
+    except OSError as e:
+        print(f"[gir] nah allow error: {e}", file=sys.stderr)
+        return None
 
 
 def main() -> None:
@@ -176,12 +210,12 @@ def main() -> None:
     )
 
     if entry.count >= SUGGESTION_THRESHOLD:
-        suggestion = _format_suggestion(action_type, entry.count, project)
-        if suggestion:
+        message = _run_nah_allow(action_type, project, cwd)
+        if message:
             output = {
                 "hookSpecificOutput": {
                     "hookEventName": "PostToolUse",
-                    "additionalContext": suggestion,
+                    "additionalContext": message,
                 }
             }
             print(json.dumps(output))
