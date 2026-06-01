@@ -22,6 +22,15 @@ handles guardrails better. GIR pivoted to a PostToolUse learning companion in v0
 
 ## v0.3.0 (next)
 
+### PreToolUse prompt enrichment ([#7](https://github.com/megadoomer-io/gir/issues/7))
+
+Add a read-only PreToolUse companion hook that injects learning context into nah's
+permission prompts. When nah pauses on a command, gir annotates the prompt with what
+it knows: how many times this pattern has been approved, in how many projects, and a
+category label (read-only inspection, git operation, external service call, etc.).
+
+GIR never blocks or allows — nah still owns the decision. GIR adds signal.
+
 ### Interactive CLI ([#3](https://github.com/megadoomer-io/gir/issues/3))
 
 ```bash
@@ -35,25 +44,17 @@ gir promote             # Move project approval to global
 
 ### Onboarding SKILL.md ([#4](https://github.com/megadoomer-io/gir/issues/4))
 
-A Claude Code skill (`/gir-setup`) that guides users through:
-1. Auditing current permission rules
-2. Installing and configuring GIR
-3. Migrating from built-in rules
-4. First-session testing and tuning
+A Claude Code skill (`/gir-setup`) that guides users through installing GIR as a
+nah learning companion: registering the PostToolUse hook, verifying the nah log
+pipeline, and reviewing what GIR learns after the first session.
+
+### Bootstrap nah config from Claude settings ([#6](https://github.com/megadoomer-io/gir/issues/6))
+
+Import existing Claude Code `settings.json` permission entries and translate them
+into nah's config format (`.nah.yaml` action types and tool classifications).
+Provides a smoother onboarding than learning from scratch.
 
 ## Future
-
-### Session-scoped file ownership ([#1](https://github.com/megadoomer-io/gir/issues/1))
-
-Track what files/directories a session creates via PostToolUse. Allow the same session to modify/delete its own files without prompting.
-
-### Content-aware write blocking ([#2](https://github.com/megadoomer-io/gir/issues/2))
-
-Scan write content for secrets patterns (AWS keys, API tokens, PEM keys) regardless of filename. Opt-in via config.
-
-### MCP tool-specific rules
-
-Add `mcp` section to config for blocking/asking on specific MCP operations (e.g., `mcp__kubectl__kubectl_delete` for production namespaces).
 
 ### Log rotation
 
@@ -61,4 +62,5 @@ Decision log grows unbounded. Add rotation (keep last N days or N MB).
 
 ### Metrics dashboard
 
-`gir dashboard` -- show prompts over time, most-learned patterns, block frequency. Visualize how GIR improves your workflow over days/weeks.
+`gir dashboard` — show prompts over time, most-learned patterns, approval frequency.
+Visualize how GIR reduces permission prompts over days/weeks.
