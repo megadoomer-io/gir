@@ -20,16 +20,14 @@ handles guardrails better. GIR pivoted to a PostToolUse learning companion in v0
 - [x] Removed v1 PreToolUse code (hook, config, blocklist)
 - [x] 193 tests, 92% coverage
 
-## v0.3.0 (next)
+## v0.3.0 (shipped)
 
-### PreToolUse prompt enrichment ([#7](https://github.com/megadoomer-io/gir/issues/7))
+- [x] PreToolUse prompt enrichment ([#7](https://github.com/megadoomer-io/gir/issues/7)):
+  read-only PreToolUse hook that injects learning context into nah's permission prompts.
+  Shows approval count, cross-project presence, and confidence signal (routine/familiar/seen before).
+  GIR never blocks or allows; nah still owns the decision. GIR adds signal.
 
-Add a read-only PreToolUse companion hook that injects learning context into nah's
-permission prompts. When nah pauses on a command, gir annotates the prompt with what
-it knows: how many times this pattern has been approved, in how many projects, and a
-category label (read-only inspection, git operation, external service call, etc.).
-
-GIR never blocks or allows — nah still owns the decision. GIR adds signal.
+## v0.4.0 (next)
 
 ### Interactive CLI ([#3](https://github.com/megadoomer-io/gir/issues/3))
 

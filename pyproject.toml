@@ -1,7 +1,7 @@
 [project]
 name = "gir"
-version = "0.2.0"
-description = "Guard, Inspect, Route — a PostToolUse learning companion for nah that watches approval patterns and suggests config changes"
+version = "0.3.0"
+description = "Guard, Inspect, Route — a learning companion for nah that enriches permission prompts and suggests config changes"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.13"
