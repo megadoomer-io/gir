@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -116,16 +117,115 @@ def _find_nah_ask(tool_name: str, tool_input: dict[str, object], log_path: str) 
 
 GLOBAL_PROMOTE_THRESHOLD = 3
 
+_READ_HINTS = frozenset({
+    "get", "list", "read", "search", "fetch", "describe", "view", "show",
+    "find", "query", "check", "status", "info", "browse", "explain",
+    "inspect", "lookup", "ping", "classify",
+})
 
-def _run_nah_allow(action_type: str, project: str, cwd: str) -> str | None:
+_WRITE_HINTS = frozenset({
+    "create", "write", "update", "delete", "remove", "set", "put", "post",
+    "patch", "add", "edit", "save", "apply", "install", "uninstall",
+    "allow", "deny", "exec", "run", "start", "stop", "restart", "scale",
+    "merge", "close", "transition", "assign", "move", "archive", "use",
+    "push", "forward", "send", "schedule", "drain", "cordon", "uncordon",
+})
+
+
+def _infer_mcp_action_type(tool_name: str) -> str | None:
+    """Infer a nah action_type for an MCP tool from its method name.
+
+    MCP tool names follow ``mcp__<server>__<method>`` (possibly with extra
+    ``__`` segments for plugins). The method part often contains a verb
+    (get, list, create, save) that indicates read vs write intent.
+
+    Scans all words in the method name for hint matches, not just the first —
+    handles patterns like ``toolManager_getTools`` or ``slack_read_channel``.
+
+    Returns None for non-MCP tools.
+    """
+    if not tool_name.startswith("mcp__"):
+        return None
+    parts = tool_name.split("__")
+    if len(parts) < 3:
+        return "service_write"
+    method = parts[-1]
+    segments = re.split(r"[_\-]", method)
+    words: set[str] = set()
+    for seg in segments:
+        words.update(w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?=[A-Z]|$)", seg))
+    read_matches = words & _READ_HINTS
+    write_matches = words & _WRITE_HINTS
+    if write_matches:
+        return "service_write"
+    if read_matches:
+        return "service_read"
+    return "service_write"
+
+
+def _nah_classify_and_allow(tool_name: str, action_type: str, project: str, cwd: str) -> str | None:
+    """Classify an unknown tool and allow its inferred action type."""
+    try:
+        classify_result = subprocess.run(
+            ["nah", "classify", tool_name, action_type],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            cwd=cwd,
+        )
+        if classify_result.returncode != 0:
+            print(
+                f"[gir] nah classify failed (rc={classify_result.returncode}): "
+                f"{classify_result.stderr.strip()}",
+                file=sys.stderr,
+            )
+            return (
+                f"GIR: tried to classify '{tool_name}' as '{action_type}' but failed. "
+                f"Run `nah classify {tool_name} {action_type}` manually."
+            )
+
+        allow_result = subprocess.run(
+            ["nah", "allow", action_type],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            cwd=cwd,
+        )
+        if allow_result.returncode == 0:
+            return (
+                f"GIR: classified '{tool_name}' as '{action_type}' and allowed globally."
+            )
+        print(
+            f"[gir] nah allow failed after classify (rc={allow_result.returncode}): "
+            f"{allow_result.stderr.strip()}",
+            file=sys.stderr,
+        )
+        return (
+            f"GIR: classified '{tool_name}' as '{action_type}' but allow failed. "
+            f"Run `nah allow {action_type}` manually."
+        )
+    except FileNotFoundError:
+        return "GIR: `nah` not found on PATH."
+    except (subprocess.TimeoutExpired, OSError) as e:
+        print(f"[gir] nah classify+allow error: {e}", file=sys.stderr)
+        return None
+
+
+def _run_nah_allow(action_type: str, tool_name: str, project: str, cwd: str) -> str | None:
     """Run `nah allow` to auto-approve a repeated action type.
 
-    Starts with project-scoped allow. If the same action_type has been
-    project-allowed in 3+ distinct projects, promotes to global.
+    For unknown action types on MCP tools: infers a type, classifies, and allows.
+    For known types: project-scoped first, promotes to global after 3+ projects.
 
-    Returns a status message for additionalContext, or None on unrecognized action_type.
+    Returns a status message for additionalContext, or None if nothing to do.
     """
-    if not action_type or action_type == "unknown":
+    if not action_type:
+        return None
+
+    if action_type == "unknown":
+        inferred = _infer_mcp_action_type(tool_name)
+        if inferred:
+            return _nah_classify_and_allow(tool_name, inferred, project, cwd)
         return None
 
     cross_projects = tally_mod.TallyStore.cross_project_count(
@@ -250,7 +350,7 @@ def main() -> None:
     )
 
     if entry.count >= SUGGESTION_THRESHOLD:
-        message = _run_nah_allow(action_type, project, cwd)
+        message = _run_nah_allow(action_type, tool_name, project, cwd)
         if message:
             output = {
                 "hookSpecificOutput": {
