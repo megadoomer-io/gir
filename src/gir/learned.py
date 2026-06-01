@@ -1,10 +1,7 @@
-"""Learned approval storage for GIR permission firewall.
+"""Learned approval storage for GIR.
 
-Tracks commands/patterns that the user has approved through the built-in
-Claude Code permission prompt. When GIR abstains (ask-list), the built-in
-prompt fires. If the user approves, the PostToolUse observer records the
-approval here. On future invocations, GIR checks learned approvals before
-the ask-list, allowing the command without prompting.
+Stores command patterns that the user has approved. The cleanup and relearn
+tools use this to manage and migrate stored approval data.
 
 Storage layout:
     ~/.config/gir/learned/

@@ -1,7 +1,7 @@
 [project]
 name = "gir"
-version = "0.1.0"
-description = "Guard, Inspect, Route — a PreToolUse hook that replaces Claude Code's permission system with an allow-by-default model and smart guardrails"
+version = "0.2.0"
+description = "Guard, Inspect, Route — a PostToolUse learning companion for nah that watches approval patterns and suggests config changes"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.13"

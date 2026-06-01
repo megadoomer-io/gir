@@ -1,4 +1,4 @@
-"""Decision logging for GIR permission firewall."""
+"""Decision logging for GIR."""
 
 from __future__ import annotations
 
