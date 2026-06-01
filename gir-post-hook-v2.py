@@ -66,18 +66,16 @@ def _find_nah_ask(tool_name: str, tool_input: dict[str, object], log_path: str) 
     Searches the last 100 lines for a PreToolUse ask decision matching
     this tool call. Returns the full log entry dict if found.
 
-    nah's ``input`` field is the full command text (possibly truncated at ~200
-    chars and possibly prefixed with comments). Matching checks whether either
-    string contains a significant prefix of the other.
+    For Bash: matches on command text (prefix comparison, comment-stripped).
+    For Edit/Write: matches on file_path.
+    For MCP and other tools: matches on tool name alone.
     """
     if not os.path.exists(log_path):
         return None
 
     command = str(tool_input.get("command", "")) if tool_name == "Bash" else None
     file_path = str(tool_input.get("file_path", "")) if tool_name in ("Edit", "Write") else None
-
-    if not command and not file_path:
-        return None
+    is_other_tool = not command and not file_path
 
     try:
         with open(log_path) as f:
@@ -108,6 +106,9 @@ def _find_nah_ask(tool_name: str, tool_input: dict[str, object], log_path: str) 
                 return dict(entry)
 
         if file_path and (entry_input.strip() == file_path or file_path in entry_input):
+            return dict(entry)
+
+        if is_other_tool:
             return dict(entry)
 
     return None
@@ -220,10 +221,7 @@ def main() -> None:
     command = str(tool_input.get("command", "")) if tool_name == "Bash" else None
     file_path = str(tool_input.get("file_path", "")) if tool_name in ("Edit", "Write") else None
 
-    value = command or file_path or ""
-    if not value:
-        return
-
+    value = command or file_path or tool_name
     skel = skeleton_mod.extract_skeleton(command) if command else value
 
     print(
