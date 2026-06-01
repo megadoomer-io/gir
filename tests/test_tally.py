@@ -113,6 +113,41 @@ class TestTallyStore:
         assert b.get_count("filesystem_delete", "^rm\\b") == 1
 
 
+class TestCrossProjectCount:
+    def test_counts_projects_at_threshold(self, tmp_path: Path) -> None:
+        store = tally_mod.TallyStore()
+        for proj in ["alpha", "beta", "gamma"]:
+            for _ in range(3):
+                store.record(
+                    action_type="mcp_tool",
+                    skeleton="^nexus\\b",
+                    project=proj,
+                    config_dir=tmp_path,
+                )
+        projects = tally_mod.TallyStore.cross_project_count("mcp_tool", 3, config_dir=tmp_path)
+        assert sorted(projects) == ["alpha", "beta", "gamma"]
+
+    def test_ignores_projects_below_threshold(self, tmp_path: Path) -> None:
+        store = tally_mod.TallyStore()
+        for _ in range(3):
+            store.record(action_type="mcp_tool", skeleton="^nexus\\b", project="alpha", config_dir=tmp_path)
+        store.record(action_type="mcp_tool", skeleton="^nexus\\b", project="beta", config_dir=tmp_path)
+        projects = tally_mod.TallyStore.cross_project_count("mcp_tool", 3, config_dir=tmp_path)
+        assert projects == ["alpha"]
+
+    def test_different_action_types_independent(self, tmp_path: Path) -> None:
+        store = tally_mod.TallyStore()
+        for _ in range(3):
+            store.record(action_type="mcp_tool", skeleton="^nexus\\b", project="proj-a", config_dir=tmp_path)
+        for _ in range(3):
+            store.record(action_type="fs_delete", skeleton="^rm\\b", project="proj-b", config_dir=tmp_path)
+        assert tally_mod.TallyStore.cross_project_count("mcp_tool", 3, config_dir=tmp_path) == ["proj-a"]
+        assert tally_mod.TallyStore.cross_project_count("fs_delete", 3, config_dir=tmp_path) == ["proj-b"]
+
+    def test_empty_directory(self, tmp_path: Path) -> None:
+        assert tally_mod.TallyStore.cross_project_count("anything", 3, config_dir=tmp_path) == []
+
+
 class TestProjectSlug:
     def test_returns_directory_name_outside_git(self, tmp_path: Path) -> None:
         slug = tally_mod.project_slug(str(tmp_path))

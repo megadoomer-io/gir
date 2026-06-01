@@ -114,6 +114,27 @@ class TallyStore:
                 return entry.count
         return 0
 
+    @staticmethod
+    def cross_project_count(
+        action_type: str,
+        threshold: int,
+        config_dir: Path | None = None,
+    ) -> list[str]:
+        """Return project slugs where action_type has hit the threshold."""
+        base = config_dir or _config_dir()
+        projects: list[str] = []
+        for path in sorted(base.glob("*.json")):
+            try:
+                with open(path) as f:
+                    data = json.load(f)
+                for entry in data.get("entries", []):
+                    if entry.get("action_type") == action_type and entry.get("count", 0) >= threshold:
+                        projects.append(path.stem)
+                        break
+            except (json.JSONDecodeError, OSError):
+                continue
+        return projects
+
     def _save(self, path: Path) -> None:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)

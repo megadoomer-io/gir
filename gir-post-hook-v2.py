@@ -18,7 +18,8 @@ Flow:
     5. GIR reads nah's log to find the matching "ask" decision
     6. GIR extracts the action_type and generalizes via skeleton extraction
     7. GIR tallies the (action_type, skeleton) pair per-project
-    8. After threshold approvals, GIR suggests a nah config change
+    8. After threshold approvals, GIR runs `nah allow` (project-scoped)
+    9. After 3+ projects hit threshold for the same action_type, promotes to global
 
 Register in ~/.claude/settings.json:
 {
@@ -112,14 +113,32 @@ def _find_nah_ask(tool_name: str, tool_input: dict[str, object], log_path: str) 
     return None
 
 
+GLOBAL_PROMOTE_THRESHOLD = 3
+
+
 def _run_nah_allow(action_type: str, project: str, cwd: str) -> str | None:
     """Run `nah allow` to auto-approve a repeated action type.
+
+    Starts with project-scoped allow. If the same action_type has been
+    project-allowed in 3+ distinct projects, promotes to global.
 
     Returns a status message for additionalContext, or None on unrecognized action_type.
     """
     if not action_type or action_type == "unknown":
         return None
 
+    cross_projects = tally_mod.TallyStore.cross_project_count(
+        action_type, SUGGESTION_THRESHOLD
+    )
+
+    if len(cross_projects) >= GLOBAL_PROMOTE_THRESHOLD:
+        return _nah_allow_global(action_type, cross_projects, cwd)
+
+    return _nah_allow_project(action_type, project, cwd)
+
+
+def _nah_allow_project(action_type: str, project: str, cwd: str) -> str | None:
+    """Run `nah allow {action_type} --project`."""
     try:
         result = subprocess.run(
             ["nah", "allow", action_type, "--project"],
@@ -129,12 +148,9 @@ def _run_nah_allow(action_type: str, project: str, cwd: str) -> str | None:
             cwd=cwd,
         )
         if result.returncode == 0:
-            return (
-                f"GIR: auto-allowed '{action_type}' for project '{project}' via `nah allow`. "
-                f"Run `nah allow {action_type}` (without --project) to allow globally."
-            )
+            return f"GIR: auto-allowed '{action_type}' for project '{project}' via `nah allow`."
         print(
-            f"[gir] nah allow failed (rc={result.returncode}): {result.stderr.strip()}",
+            f"[gir] nah allow --project failed (rc={result.returncode}): {result.stderr.strip()}",
             file=sys.stderr,
         )
         return (
@@ -146,14 +162,40 @@ def _run_nah_allow(action_type: str, project: str, cwd: str) -> str | None:
             f"GIR: `nah` not found on PATH. "
             f"Run `nah allow {action_type} --project` to stop being asked."
         )
-    except subprocess.TimeoutExpired:
-        return (
-            f"GIR: `nah allow` timed out. "
-            f"Run `nah allow {action_type} --project` manually."
-        )
-    except OSError as e:
+    except (subprocess.TimeoutExpired, OSError) as e:
         print(f"[gir] nah allow error: {e}", file=sys.stderr)
-        return None
+        return f"GIR: `nah allow` failed ({e}). Run `nah allow {action_type} --project` manually."
+
+
+def _nah_allow_global(action_type: str, projects: list[str], cwd: str) -> str | None:
+    """Promote to `nah allow {action_type}` (global) after seeing it in 3+ projects."""
+    try:
+        result = subprocess.run(
+            ["nah", "allow", action_type],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            cwd=cwd,
+        )
+        if result.returncode == 0:
+            names = ", ".join(projects)
+            return (
+                f"GIR: promoted '{action_type}' to global allow — "
+                f"seen in {len(projects)} projects ({names})."
+            )
+        print(
+            f"[gir] nah allow (global) failed (rc={result.returncode}): {result.stderr.strip()}",
+            file=sys.stderr,
+        )
+        return (
+            f"GIR: tried to promote '{action_type}' to global but `nah allow` failed. "
+            f"Run `nah allow {action_type}` manually."
+        )
+    except FileNotFoundError:
+        return f"GIR: `nah` not found on PATH. Run `nah allow {action_type}` to allow globally."
+    except (subprocess.TimeoutExpired, OSError) as e:
+        print(f"[gir] nah allow global error: {e}", file=sys.stderr)
+        return f"GIR: `nah allow` failed ({e}). Run `nah allow {action_type}` manually."
 
 
 def main() -> None:
