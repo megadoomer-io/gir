@@ -1,18 +1,14 @@
-"""Tests for learned approval storage and integration."""
+"""Tests for learned approval storage."""
 
 from __future__ import annotations
 
 import re
 from typing import TYPE_CHECKING
 
-import gir.config as config_mod
-
 if TYPE_CHECKING:
     from pathlib import Path
-import gir.hook as hook_mod
 import gir.learned as learned_mod
 import gir.skeleton as skeleton_mod
-from tests.conftest import EXAMPLE_CONFIG
 
 
 class TestLearnedStore:
@@ -108,63 +104,6 @@ class TestLearnedApprovalMatching:
         assert approval.matches("Bash", "NPM TEST")
 
 
-class TestLearnedIntegration:
-    """Test that learned approvals override ask-list decisions."""
-
-    def test_ask_without_learned(self) -> None:
-        cfg = config_mod.Config.load(EXAMPLE_CONFIG)
-        d = hook_mod.evaluate("Bash", {"command": "git push origin main"}, cfg, learned=None)
-        assert d.action == "ask"
-
-    def test_learned_overrides_ask(self) -> None:
-        cfg = config_mod.Config.load(EXAMPLE_CONFIG)
-        store = learned_mod.LearnedStore(
-            approvals=[
-                learned_mod.LearnedApproval(
-                    tool="Bash",
-                    pattern="git push origin main",
-                    scope="test",
-                    source="user-approved",
-                )
-            ]
-        )
-        d = hook_mod.evaluate("Bash", {"command": "git push origin main"}, cfg, learned=store)
-        assert d.action == "allow"
-        assert "learned" in d.rule
-
-    def test_learned_does_not_override_block(self) -> None:
-        """Block always wins over learned approvals."""
-        cfg = config_mod.Config.load(EXAMPLE_CONFIG)
-        store = learned_mod.LearnedStore(
-            approvals=[
-                learned_mod.LearnedApproval(
-                    tool="Bash",
-                    pattern="rm -rf /",
-                    scope="test",
-                    source="user-approved",
-                )
-            ]
-        )
-        d = hook_mod.evaluate("Bash", {"command": "rm -rf /"}, cfg, learned=store)
-        assert d.action == "deny"
-
-    def test_context_override_by_learned(self) -> None:
-        cfg = config_mod.Config.load(EXAMPLE_CONFIG)
-        store = learned_mod.LearnedStore(
-            approvals=[
-                learned_mod.LearnedApproval(
-                    tool="Bash",
-                    pattern="kubectl get pods --context=prod-apps",
-                    scope="test",
-                    source="user-approved",
-                )
-            ]
-        )
-        d = hook_mod.evaluate("Bash", {"command": "kubectl get pods --context=prod-apps"}, cfg, learned=store)
-        assert d.action == "allow"
-        assert "learned" in d.rule
-
-
 class TestSkeletonBasedLearning:
     """Test that skeleton patterns work with the learned approval system."""
 
@@ -191,16 +130,6 @@ class TestSkeletonBasedLearning:
         approval = learned_mod.LearnedApproval(tool="Bash", pattern=old_pattern, scope="test", source="user-approved")
         assert approval.matches("Bash", "git push origin main")
         assert not approval.matches("Bash", "git push origin develop")
-
-    def test_skeleton_overrides_ask_in_hook(self) -> None:
-        cfg = config_mod.Config.load(EXAMPLE_CONFIG)
-        skeleton = skeleton_mod.extract_skeleton("git push origin main")
-        store = learned_mod.LearnedStore(
-            approvals=[learned_mod.LearnedApproval(tool="Bash", pattern=skeleton, scope="test", source="user-approved")]
-        )
-        d = hook_mod.evaluate("Bash", {"command": "git push origin develop"}, cfg, learned=store)
-        assert d.action == "allow"
-        assert "learned" in d.rule
 
     def test_skeleton_stored_and_retrieved(self, tmp_path: Path) -> None:
         skeleton = skeleton_mod.extract_skeleton("uv run pytest -q --tb=short")

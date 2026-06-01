@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,24 +25,6 @@ from pathlib import Path
 def _config_dir() -> Path:
     xdg = os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config"))
     return Path(xdg) / "gir" / "learned"
-
-
-def _project_slug(cwd: str | None = None) -> str:
-    """Derive a project slug from the git remote or directory name."""
-    try:
-        result = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],
-            capture_output=True,
-            text=True,
-            timeout=2,
-            cwd=cwd,
-        )
-        if result.returncode == 0:
-            repo_root = result.stdout.strip()
-            return Path(repo_root).name
-    except (subprocess.TimeoutExpired, FileNotFoundError):
-        pass
-    return Path(cwd or os.getcwd()).name
 
 
 @dataclass
