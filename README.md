@@ -60,7 +60,7 @@ Add GIR's PostToolUse hook to `~/.claude/settings.json` (nah handles PreToolUse)
         "hooks": [
           {
             "type": "command",
-            "command": "~/src/github.com/megadoomer-io/gir/gir-post-hook-v2.py",
+            "command": "~/src/github.com/megadoomer-io/gir/gir-post-hook.py",
             "timeout": 5000
           }
         ]
@@ -116,25 +116,20 @@ uv sync --all-groups
 make validate   # lint + typecheck + test
 ```
 
-282 tests, 89% coverage. Requires Python 3.13+.
+193 tests, 92% coverage. Requires Python 3.13+.
 
 ## Architecture
 
-GIR v2 has two layers — the learning engine (PostToolUse) and the supporting modules:
+GIR has two layers — the learning engine (PostToolUse) and the supporting modules:
 
-- `gir-post-hook-v2.py` — PostToolUse entry point (reads nah's log, tallies approvals, suggests config)
+- `gir-post-hook.py` — PostToolUse entry point (reads nah's log, tallies approvals, suggests config)
 - `src/gir/tally.py` — per-project approval tally storage
 - `src/gir/skeleton.py` — command skeleton extraction (shlex tokenization + subcommand depth)
 - `src/gir/log.py` — JSON lines decision logging
-
-Legacy modules from GIR v1 (retained for reference, not active):
-
-- `gir-hook.py` — v1 PreToolUse entry point (replaced by nah)
-- `gir-post-hook.py` — v1 PostToolUse observer
-- `src/gir/hook.py` — v1 decision engine
-- `src/gir/config.py` — v1 config loading
-- `src/gir/decompose.py` — v1 compound command splitting
-- `src/gir/learned.py` — v1 learned approval storage
+- `src/gir/learned.py` — learned approval storage (used by cleanup and relearn tools)
+- `src/gir/decompose.py` — compound command splitting (used by relearn)
+- `src/gir/cleanup.py` — maintenance tool for cleaning learned approval stores
+- `src/gir/relearn.py` — retroactive pattern migration for existing learned data
 
 ## Named after
 
