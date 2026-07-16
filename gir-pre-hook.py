@@ -3,15 +3,15 @@
 # requires-python = ">=3.13"
 # dependencies = []
 # ///
-"""GIR PreToolUse enrichment: adds learning context to permission prompts.
+"""GIR PreToolUse enrichment: adds usage context to permission prompts.
 
-GIR is a learning companion for nah (https://github.com/manuelschipper/nah).
-This PreToolUse hook injects context about previously approved patterns into
-nah's permission prompts, so the user knows whether a command is routine or new.
+When Claude Code pauses to ask about a tool, this hook injects a one-line
+familiarity signal ("used Nx in this project") from GIR's usage tallies, and
+flags read-only MCP tools that aren't in the allowlist yet ("gir promote").
 
-GIR never blocks or allows -- nah owns the decision. GIR adds signal.
+GIR never blocks or allows -- Claude Code owns the decision. GIR adds signal.
 
-Register in ~/.claude/settings.json alongside nah's PreToolUse hooks:
+Register in ~/.claude/settings.json:
 {
   "hooks": {
     "PreToolUse": [{
@@ -44,13 +44,14 @@ def _gir_log_path() -> str:
 
 
 def _derive_skeleton(tool_name: str, tool_input: dict[str, object]) -> str:
-    """Derive a tally-lookup skeleton from PreToolUse input."""
+    """Derive the tally-lookup key from PreToolUse input.
+
+    Mirrors gir-post-hook.py: Bash generalizes to a command skeleton; every
+    other tool (Edit/Write/Read, MCP) keys on the tool name.
+    """
     if tool_name == "Bash":
         command = str(tool_input.get("command", ""))
         return skeleton_mod.extract_skeleton(command) if command else tool_name
-    if tool_name in ("Edit", "Write"):
-        file_path = str(tool_input.get("file_path", ""))
-        return file_path if file_path else tool_name
     return tool_name
 
 

@@ -7,7 +7,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+import gir.tally as tally_mod
+
 HOOK_SCRIPT = str(Path(__file__).parent.parent / "gir-pre-hook.py")
+REPO_ROOT = str(Path(__file__).parent.parent)
+# The hook keys tallies by git-repo name; resolve it dynamically so the tests
+# pass whether run from the main checkout ("gir") or a worktree.
+PROJECT = tally_mod.project_slug(REPO_ROOT)
 
 
 def _run_hook(
@@ -42,7 +48,7 @@ def _write_tally(config_dir: Path, project: str, entries: list[dict[str, object]
 class TestPreHookBashTool:
     def test_known_tally_returns_enrichment(self, isolated_home: Path) -> None:
         config_dir = isolated_home / ".config" / "gir"
-        _write_tally(config_dir, "gir", [
+        _write_tally(config_dir, PROJECT, [
             {"action_type": "git_safe", "skeleton": "^git\\s+status\\b", "count": 7, "last_command": "git status"},
         ])
         payload = {
@@ -62,7 +68,7 @@ class TestPreHookBashTool:
         data = json.loads(stdout)
         ctx = data["hookSpecificOutput"]["additionalContext"]
         assert "routine" in ctx
-        assert "approved 7x" in ctx
+        assert "used 7x" in ctx
 
     def test_no_tally_returns_empty(self, isolated_home: Path) -> None:
         payload = {
@@ -83,9 +89,10 @@ class TestPreHookBashTool:
 
 class TestPreHookEditTool:
     def test_edit_with_tally_returns_enrichment(self, isolated_home: Path) -> None:
+        # Edit/Write key on the tool name now (mirrors the recorder), not the path.
         config_dir = isolated_home / ".config" / "gir"
-        _write_tally(config_dir, "gir", [
-            {"action_type": "filesystem_write", "skeleton": "/tmp/test.py", "count": 3, "last_command": ""},
+        _write_tally(config_dir, PROJECT, [
+            {"action_type": "", "skeleton": "Edit", "count": 3, "last_command": ""},
         ])
         payload = {
             "tool_name": "Edit",
@@ -108,7 +115,7 @@ class TestPreHookEditTool:
 class TestPreHookMcpTool:
     def test_mcp_tool_with_tally(self, isolated_home: Path) -> None:
         config_dir = isolated_home / ".config" / "gir"
-        _write_tally(config_dir, "gir", [
+        _write_tally(config_dir, PROJECT, [
             {
                 "action_type": "service_read",
                 "skeleton": "mcp__plugin_github_github__list_issues",
@@ -184,7 +191,7 @@ class TestPreHookEdgeCases:
 
     def test_logs_enrichment_to_decisions_file(self, isolated_home: Path) -> None:
         config_dir = isolated_home / ".config" / "gir"
-        _write_tally(config_dir, "gir", [
+        _write_tally(config_dir, PROJECT, [
             {"action_type": "git_safe", "skeleton": "^git\\s+status\\b", "count": 5, "last_command": "git status"},
         ])
         payload = {
