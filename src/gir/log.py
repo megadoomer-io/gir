@@ -32,8 +32,13 @@ def rotate_log(path: Path, max_bytes: int = MAX_LOG_BYTES, keep_lines: int = KEE
     Keeps the last ``keep_lines`` lines, then drops oldest-kept lines until the
     retained text is under ``max_bytes`` -- so rotation converges even if those
     lines are individually large (it doesn't rewrite the whole file every call).
-    Written atomically. Best-effort: any error is swallowed so logging never
-    breaks a tool call.
+    Always keeps at least the newest line, even if it alone exceeds ``max_bytes``
+    (never discard the most recent record); with field truncation upstream a
+    single line stays far under any real budget. Written atomically. Best-effort:
+    any error is swallowed so logging never breaks a tool call.
+
+    Callers that also append should hold a lock across rotate + append (see
+    ``log_decision``) so a concurrent append isn't dropped by the rewrite.
     """
     try:
         if not path.exists() or path.stat().st_size <= max_bytes:
@@ -72,8 +77,6 @@ def log_decision(
     except OSError:
         return
 
-    rotate_log(resolved, MAX_LOG_BYTES, KEEP_LINES)
-
     entry: dict[str, object] = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "tool": tool,
@@ -92,8 +95,14 @@ def log_decision(
     if duration_ms is not None:
         entry["duration_ms"] = round(duration_ms, 1)
 
-    try:
-        with open(resolved, "a") as f:
-            f.write(json.dumps(entry, separators=(",", ":")) + "\n")
-    except OSError as e:
-        print(f"[gir] log write error: {e}", file=sys.stderr)
+    line = json.dumps(entry, separators=(",", ":")) + "\n"
+
+    # Hold the lock across rotate + append so a concurrent hook's line isn't
+    # dropped by the rotation rewrite.
+    with atomicio.file_lock(resolved.with_name(f".{resolved.name}.lock")):
+        rotate_log(resolved, MAX_LOG_BYTES, KEEP_LINES)
+        try:
+            with open(resolved, "a") as f:
+                f.write(line)
+        except OSError as e:
+            print(f"[gir] log write error: {e}", file=sys.stderr)

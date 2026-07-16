@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -183,6 +184,15 @@ class TestRotateLog:
         log_mod.rotate_log(p, max_bytes=250, keep_lines=15)
         assert p.read_text() == before
 
+    def test_keeps_newest_line_even_if_over_budget(self, tmp_path: Path) -> None:
+        # The floor: never discard the most recent record, even if it alone
+        # exceeds max_bytes.
+        p = tmp_path / "log.jsonl"
+        p.write_text("small\n" + "x" * 500 + "\n")
+        log_mod.rotate_log(p, max_bytes=50, keep_lines=5)
+        lines = p.read_text().splitlines()
+        assert lines == ["x" * 500]
+
     def test_missing_file_no_crash(self, tmp_path: Path) -> None:
         log_mod.rotate_log(tmp_path / "nope.jsonl", max_bytes=1, keep_lines=1)
 
@@ -198,3 +208,25 @@ class TestRotateLog:
         # 3 kept from the old tail + 1 new line.
         assert len(lines) == 4
         assert lines[-1].startswith('{"ts"')
+
+
+class TestConcurrentLogging:
+    def test_no_lines_dropped_under_threads(self, tmp_path: Path) -> None:
+        # Rotate+append run under a lock, so concurrent hooks don't drop lines.
+        log_file = str(tmp_path / "log.jsonl")
+        threads_n, per_thread = 8, 25
+
+        def worker() -> None:
+            for _ in range(per_thread):
+                log_mod.log_decision(log_file=log_file, tool="Bash", decision="recorded", rule="post:^x\\b")
+
+        threads = [threading.Thread(target=worker) for _ in range(threads_n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        lines = [ln for ln in Path(log_file).read_text().splitlines() if ln]
+        assert len(lines) == threads_n * per_thread
+        for ln in lines:
+            json.loads(ln)  # every line is intact JSON
