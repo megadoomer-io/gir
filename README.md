@@ -1,68 +1,61 @@
 # GIR
 
-**Guard, Inspect, Route** — a learning companion for [nah](https://github.com/manuelschipper/nah) that watches your approval patterns and suggests config changes to reduce future prompts.
+**Guard, Inspect, Route** — records how often you use each tool in Claude Code, enriches permission prompts with that usage context, and promotes your frequently-used read-only MCP tools into the native allowlist so you stop being asked.
 
 ## The problem
 
-[nah](https://github.com/manuelschipper/nah) is an excellent action-aware permission guard for Claude Code. It classifies commands into intent types (`filesystem_delete`, `git_history_rewrite`, `network_outbound`, etc.) and applies policies deterministically. But nah's config is entirely manual — you have to run `nah allow <type>` or `nah classify <command> <type>` yourself to teach it.
+Claude Code's `permissions.allow` list is manual. Every new MCP tool, flag combination, or command variant means another prompt and another hand-added entry. You end up either babysitting a growing allowlist or running in bypass mode and losing the guardrail entirely.
 
-GIR closes this gap by learning from your behavior. When nah asks and you approve, GIR records the pattern. After repeated approvals of the same type, GIR suggests the right `nah` command to stop being asked.
+GIR watches what you actually use, then turns that into allowlist entries you can review and apply in one command — targeting the thing that actually still prompts: MCP tools.
 
 ## How it works
 
+GIR is a passive recorder. It never blocks, allows, or prompts — Claude Code owns every permission decision. GIR adds signal and automates the housekeeping.
+
 ```
-Claude wants to run a command
-        |
-        v
-   nah PreToolUse hook
-   (classify → policy → allow/ask/block)
-        |
-        v
-   If "ask": user gets prompted, approves ✓
-        |
-        v
-   nah PostToolUse (audit log)
-        |
-        v
-   GIR PostToolUse
-    1. Read nah.log, find the "ask" entry
-    2. Extract action_type (e.g., git_remote_write)
-    3. Generalize command → skeleton (e.g., ^gh\s+pr\s+review\b)
-    4. Tally approvals per (action_type, skeleton) per project
-    5. At threshold: suggest "nah allow <type>"
+Claude runs a tool
+   │
+   ├─ PreToolUse  (gir-pre-hook.py)
+   │     look up usage tally → inject "GIR: routine — used 15x in this project"
+   │     flag read-only MCP tools not yet in the allowlist ("gir promote")
+   │
+   └─ PostToolUse (gir-post-hook.py)
+         generalize the call → skeleton (Bash) or tool name (MCP/Edit/…)
+         record one usage tally per (skeleton, project)   ← every call, ungated
+
+Later, on demand:
+   gir stats      show most-used skeletons across projects
+   gir promote    add frequent read-only MCP tools to ~/.claude/settings.json
 ```
+
+Recording is ungated: it runs on every call regardless of permission mode, so the frequency data stays complete even in bypass mode.
 
 ## Install
 
-### Prerequisites
-
-Install nah first:
-
-```bash
-pip install "nah[config,keys]"  # or: uv tool install "nah[config,keys]"
-nah install claude
-```
-
-### GIR setup
-
 ```bash
 git clone git@github.com:megadoomer-io/gir.git ~/src/github.com/megadoomer-io/gir
+cd ~/src/github.com/megadoomer-io/gir
+uv sync --all-groups
 ```
 
-Add GIR's PostToolUse hook to `~/.claude/settings.json` (nah handles PreToolUse):
+Register both hooks in `~/.claude/settings.json`:
 
 ```json
 {
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {"type": "command", "command": "~/src/github.com/megadoomer-io/gir/gir-pre-hook.py", "timeout": 2000}
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "",
         "hooks": [
-          {
-            "type": "command",
-            "command": "~/src/github.com/megadoomer-io/gir/gir-post-hook.py",
-            "timeout": 5000
-          }
+          {"type": "command", "command": "~/src/github.com/megadoomer-io/gir/gir-post-hook.py", "timeout": 5000}
         ]
       }
     ]
@@ -70,27 +63,38 @@ Add GIR's PostToolUse hook to `~/.claude/settings.json` (nah handles PreToolUse)
 }
 ```
 
-## What GIR tracks
+The PreToolUse hook is optional (it only adds the prompt-enrichment line); the PostToolUse hook is what records usage.
 
-GIR tallies approvals per `(action_type, skeleton)` pair, scoped per project:
+## CLI
+
+GIR installs a `gir` console script.
+
+```bash
+gir stats               # most-used tool/command skeletons across all projects
+gir stats --top 40
+
+gir promote             # dry run: list read-only MCP tools worth allowing
+gir promote --apply     # write them to ~/.claude/settings.json (with a backup)
+gir promote --min-count 5 --min-projects 2 --apply
+```
+
+`gir promote` only considers **read-only MCP tools** that aren't already covered by the allowlist (directly or by a `mcp__<server>__*` wildcard). Bash, Read, Edit, and Write are skipped — they're already globally allowed, so promoting them is noise. Writes are never auto-allowed. `--apply` writes a timestamped `settings.json.gir-bak-*` backup before modifying anything, and makes no change when there's nothing new to add.
+
+## What GIR records
+
+One tally file per project, keyed by skeleton:
 
 ```
 ~/.config/gir/tallies/
-  my-project.json      # per-project approval tallies
+  my-project.json
   other-repo.json
 ```
 
-Each entry tracks the nah action type, the command skeleton (generalized pattern), the count, and the last concrete command that matched.
-
-## Suggestions
-
-When you've approved the same type of command 3+ times in a project, GIR suggests a nah config change via Claude's `additionalContext`:
-
-> GIR: You've approved 5 'git_remote_write' commands in 'my-project'. Run `nah allow git_remote_write --project` to stop being asked, or `nah allow git_remote_write` for all projects.
+Each entry tracks the skeleton (generalized pattern or tool name), a read/write action type (used to filter MCP tools for promotion), the count, and the last concrete command seen. Consumers aggregate by skeleton, so a tool whose inferred read/write type changed over time still totals correctly.
 
 ## Skeleton extraction
 
-GIR generalizes specific commands into reusable patterns:
+GIR generalizes specific Bash commands into reusable patterns so the tally accumulates meaningfully:
 
 | Command | Skeleton |
 |---------|----------|
@@ -98,14 +102,14 @@ GIR generalizes specific commands into reusable patterns:
 | `kubectl get pods -n staging` | `^kubectl\s+get\s+pods\b` |
 | `gh pr review 123 --approve` | `^gh\s+pr\s+review\b` |
 
-This groups similar commands so the tally accumulates meaningfully.
+MCP tools, Edit, Write, and Read key on the tool name (per-file paths aren't promotable and would explode the store).
 
 ## Decision log
 
-GIR logs learning events to `~/.config/gir/decisions.jsonl`:
+GIR logs events to `~/.config/gir/decisions.jsonl` (size-capped, oldest lines dropped):
 
 ```json
-{"ts":"2026-05-29T21:00:00Z","tool":"Bash","decision":"learned","rule":"nah-ask:git_remote_write:^gh\\s+pr\\s+review\\b","command":"gh pr review 123 --approve","duration_ms":12.3}
+{"ts":"2026-07-16T18:00:00Z","tool":"Bash","decision":"recorded","rule":"post:^git\\s+push\\b","command":"git push","duration_ms":2.1}
 ```
 
 ## Developing
@@ -116,21 +120,26 @@ uv sync --all-groups
 make validate   # lint + typecheck + test
 ```
 
-193 tests, 92% coverage. Requires Python 3.13+.
+285 tests, 93% coverage. Requires Python 3.13+. No runtime dependencies.
 
 ## Architecture
 
-GIR has two layers — the learning engine (PostToolUse) and the supporting modules:
-
-- `gir-post-hook.py` — PostToolUse entry point (reads nah's log, tallies approvals, suggests config)
-- `src/gir/tally.py` — per-project approval tally storage
+- `gir-post-hook.py` — PostToolUse recorder (ungated usage tally)
+- `gir-pre-hook.py` — PreToolUse prompt enrichment
+- `src/gir/cli.py` — the `gir` command (`stats`, `promote`)
+- `src/gir/promote.py` — promotion candidate selection
+- `src/gir/settings.py` — read/write the Claude Code allowlist (wildcard-aware, backups)
+- `src/gir/classify.py` — read/write intent heuristic for MCP tools
+- `src/gir/tally.py` — per-project usage tally storage + cross-project aggregation
+- `src/gir/enrich.py` — prompt-enrichment message formatting
 - `src/gir/skeleton.py` — command skeleton extraction (shlex tokenization + subcommand depth)
-- `src/gir/log.py` — JSON lines decision logging
-- `src/gir/learned.py` — learned approval storage (used by cleanup and relearn tools)
-- `src/gir/decompose.py` — compound command splitting (used by relearn)
-- `src/gir/cleanup.py` — maintenance tool for cleaning learned approval stores
-- `src/gir/relearn.py` — retroactive pattern migration for existing learned data
+- `src/gir/log.py` — JSON lines decision logging with size-based rotation
+- `src/gir/learned.py`, `decompose.py`, `cleanup.py`, `relearn.py` — legacy learned-approval store and its maintenance tools
+
+## History
+
+GIR started as a PreToolUse permission firewall (v0.1.0), pivoted to a learning companion for [nah](https://github.com/manuelschipper/nah) (v0.2.0–v0.3.0), then dropped the nah coupling for the standalone recorder + promoter it is now (v0.4.0). See [docs/JOURNEY.md](docs/JOURNEY.md) for the full story.
 
 ## Named after
 
-GIR from Invader Zim — the "security" robot who is hilariously bad at his job. Unlike the original GIR, this one actually works. Now he's learned to delegate the hard stuff.
+GIR from Invader Zim — the "security" robot who is hilariously bad at his job. Unlike the original GIR, this one actually works. Now he just takes notes and files the paperwork.
