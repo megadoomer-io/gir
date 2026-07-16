@@ -189,6 +189,30 @@ class TestPreHookEdgeCases:
         )
         assert rc == 0
 
+    def test_null_tool_input_no_crash(self, isolated_home: Path) -> None:
+        payload = {"tool_name": "Bash", "tool_input": None}
+        stdout, _stderr, rc = _run_hook(
+            payload,
+            env_override={
+                "HOME": str(isolated_home),
+                "XDG_CONFIG_HOME": str(isolated_home / ".config"),
+            },
+        )
+        assert rc == 0
+        assert stdout == ""
+
+    def test_empty_tool_name_no_output(self, isolated_home: Path) -> None:
+        payload = {"tool_input": {"command": "git status"}}
+        stdout, _stderr, rc = _run_hook(
+            payload,
+            env_override={
+                "HOME": str(isolated_home),
+                "XDG_CONFIG_HOME": str(isolated_home / ".config"),
+            },
+        )
+        assert rc == 0
+        assert stdout == ""
+
     def test_logs_enrichment_to_decisions_file(self, isolated_home: Path) -> None:
         config_dir = isolated_home / ".config" / "gir"
         _write_tally(config_dir, PROJECT, [

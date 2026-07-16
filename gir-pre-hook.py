@@ -64,7 +64,11 @@ def main() -> None:
         return
 
     tool_name = str(payload.get("tool_name", ""))
-    tool_input: dict[str, object] = payload.get("tool_input", {})
+    if not tool_name:
+        return
+    tool_input = payload.get("tool_input", {})
+    if not isinstance(tool_input, dict):
+        tool_input = {}
     cwd = str(payload.get("cwd", os.getcwd()))
 
     project = tally_mod.project_slug(cwd)
