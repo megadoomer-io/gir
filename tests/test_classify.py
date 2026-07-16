@@ -39,6 +39,11 @@ class TestInferMcpActionType:
                        "download_file", "upload_blob", "export_data", "trigger_build"]:
             assert classify_mod.infer_mcp_action_type(f"mcp__x__{method}") == "service_write", method
 
+    def test_mark_as_read_is_write(self) -> None:
+        # "read" is a read hint, but markAsRead / mark_all_read mutate.
+        for method in ["markAsRead", "mark_all_read", "markRead"]:
+            assert classify_mod.infer_mcp_action_type(f"mcp__x__{method}") == "service_write", method
+
     def test_read_verb_with_side_effect_noun_is_write(self) -> None:
         # Real offenders: read verb ("get") but writes bytes to a local path.
         for tool in [

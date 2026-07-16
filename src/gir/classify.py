@@ -34,7 +34,7 @@ WRITE_HINTS = frozenset({
     "import", "export", "rerun", "retry", "approve", "reject", "request",
     "subscribe", "unsubscribe", "cancel", "complete", "resolve", "reopen",
     "contribute", "withdraw", "block", "unblock", "mute", "unmute", "comment",
-    "react", "star", "pin", "lock", "unlock",
+    "react", "star", "pin", "lock", "unlock", "mark",
 })
 
 # Nouns that imply the call writes bytes to the local filesystem (downloads,
