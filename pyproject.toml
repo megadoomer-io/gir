@@ -1,11 +1,14 @@
 [project]
 name = "gir"
-version = "0.3.0"
-description = "Guard, Inspect, Route — a learning companion for nah that enriches permission prompts and suggests config changes"
+version = "0.4.0"
+description = "Guard, Inspect, Route — records tool-call usage and promotes frequent read-only MCP tools into the Claude Code allowlist"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.13"
 dependencies = []
+
+[project.scripts]
+gir = "gir.cli:main"
 
 [build-system]
 requires = ["hatchling"]
