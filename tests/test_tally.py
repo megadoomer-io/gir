@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import TYPE_CHECKING
 
 import gir.tally as tally_mod
@@ -184,6 +185,41 @@ class TestProjectsWithSkeleton:
 
     def test_empty_directory(self, tmp_path: Path) -> None:
         assert tally_mod.TallyStore.projects_with_skeleton("mcp__x__get", 1, config_dir=tmp_path) == []
+
+
+class TestConcurrentRecording:
+    def test_no_lost_updates_under_threads(self, tmp_path: Path) -> None:
+        # The whole point of the v0.4.0 recorder: it fires on every parallel
+        # tool call. Without the lock + atomic write, torn reads reset the
+        # tally and counts vanish. With them, every record survives.
+        threads_n, per_thread = 8, 40
+
+        def worker() -> None:
+            store = tally_mod.TallyStore()
+            for _ in range(per_thread):
+                store.record(
+                    action_type="service_read",
+                    skeleton="mcp__x__get",
+                    project="proj",
+                    config_dir=tmp_path,
+                )
+
+        threads = [threading.Thread(target=worker) for _ in range(threads_n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        loaded = tally_mod.TallyStore.load("proj", config_dir=tmp_path)
+        assert loaded.get_count("service_read", "mcp__x__get") == threads_n * per_thread
+
+    def test_lock_file_not_seen_as_a_project(self, tmp_path: Path) -> None:
+        store = tally_mod.TallyStore()
+        store.record(action_type="service_read", skeleton="mcp__x__get", project="proj", config_dir=tmp_path)
+        # The lock file must not be aggregated as a project tally.
+        stats = tally_mod.aggregate_skeletons(config_dir=tmp_path)
+        assert len(stats) == 1
+        assert tally_mod.TallyStore.projects_with_skeleton("mcp__x__get", 1, config_dir=tmp_path) == ["proj"]
 
 
 class TestAggregateSkeletons:

@@ -23,6 +23,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import gir.atomicio as atomicio
+
 
 def _config_dir() -> Path:
     xdg = os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config"))
@@ -90,28 +92,34 @@ class TallyStore:
         project: str,
         config_dir: Path | None = None,
     ) -> TallyEntry:
-        """Record one tool call and return the updated entry."""
+        """Record one tool call and return the updated entry.
+
+        The read-modify-write runs under an exclusive lock and writes
+        atomically, so concurrent PostToolUse hooks (parallel tools, subagents)
+        can't lose updates or clobber the file for a reader.
+        """
         base = config_dir or _config_dir()
         path = base / f"{project}.json"
 
-        store = self.load(project, config_dir=config_dir)
+        with atomicio.file_lock(base / f".{project}.json.lock"):
+            store = self.load(project, config_dir=config_dir)
 
-        for entry in store.entries:
-            if entry.action_type == action_type and entry.skeleton == skeleton:
-                entry.count += 1
-                entry.last_command = command
-                store._save(path)
-                return entry
+            for entry in store.entries:
+                if entry.action_type == action_type and entry.skeleton == skeleton:
+                    entry.count += 1
+                    entry.last_command = command
+                    store._save(path)
+                    return entry
 
-        new_entry = TallyEntry(
-            action_type=action_type,
-            skeleton=skeleton,
-            count=1,
-            last_command=command,
-        )
-        store.entries.append(new_entry)
-        store._save(path)
-        return new_entry
+            new_entry = TallyEntry(
+                action_type=action_type,
+                skeleton=skeleton,
+                count=1,
+                last_command=command,
+            )
+            store.entries.append(new_entry)
+            store._save(path)
+            return new_entry
 
     def get_count(self, action_type: str, skeleton: str) -> int:
         for entry in self.entries:
@@ -172,7 +180,6 @@ class TallyStore:
 
     def _save(self, path: Path) -> None:
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
             data = {
                 "entries": [
                     {
@@ -184,9 +191,7 @@ class TallyStore:
                     for e in self.entries
                 ]
             }
-            with open(path, "w") as f:
-                json.dump(data, f, indent=2)
-                f.write("\n")
+            atomicio.atomic_write_text(path, json.dumps(data, indent=2) + "\n")
         except OSError as err:
             print(f"[gir] tally save error: {err}", file=sys.stderr)
 
