@@ -2,33 +2,55 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
 import time
 from pathlib import Path
 
+import gir.atomicio as atomicio
+
 # The decision log grows one line per tool call and would otherwise be
-# unbounded. When it exceeds MAX_BYTES, keep only the most recent KEEP_LINES.
+# unbounded. When it exceeds MAX_LOG_BYTES, keep the most recent lines that fit
+# the budget (at most KEEP_LINES). Individual fields are capped so a single
+# giant command line can't defeat rotation.
 MAX_LOG_BYTES = 5_000_000
 KEEP_LINES = 2000
+MAX_FIELD_CHARS = 500
+
+
+def _truncate(value: str) -> str:
+    if len(value) <= MAX_FIELD_CHARS:
+        return value
+    return value[:MAX_FIELD_CHARS] + "... (truncated)"
 
 
 def rotate_log(path: Path, max_bytes: int = MAX_LOG_BYTES, keep_lines: int = KEEP_LINES) -> None:
-    """Trim the log to the last ``keep_lines`` lines if it exceeds ``max_bytes``.
+    """Trim the log to a bounded tail when it exceeds ``max_bytes``.
 
-    Best-effort: any error is swallowed so logging never breaks a tool call.
+    Keeps the last ``keep_lines`` lines, then drops oldest-kept lines until the
+    retained text is under ``max_bytes`` -- so rotation converges even if those
+    lines are individually large (it doesn't rewrite the whole file every call).
+    Written atomically. Best-effort: any error is swallowed so logging never
+    breaks a tool call.
     """
     try:
         if not path.exists() or path.stat().st_size <= max_bytes:
             return
         with open(path) as f:
             lines = f.readlines()
-        tail = lines[-keep_lines:]
-        with open(path, "w") as f:
-            f.writelines(tail)
     except OSError:
-        pass
+        return
+
+    tail = lines[-keep_lines:]
+    size = sum(len(ln.encode("utf-8", "replace")) for ln in tail)
+    while len(tail) > 1 and size > max_bytes:
+        size -= len(tail[0].encode("utf-8", "replace"))
+        tail = tail[1:]
+
+    with contextlib.suppress(OSError):
+        atomicio.atomic_write_text(path, "".join(tail))
 
 
 def log_decision(
@@ -60,13 +82,13 @@ def log_decision(
         "cwd": os.getcwd(),
     }
     if command is not None:
-        entry["command"] = command
+        entry["command"] = _truncate(command)
     if file_path is not None:
         entry["file_path"] = file_path
     if segments is not None and len(segments) > 1:
         entry["segments"] = segments
     if context is not None:
-        entry["context"] = context
+        entry["context"] = _truncate(context)
     if duration_ms is not None:
         entry["duration_ms"] = round(duration_ms, 1)
 

@@ -120,6 +120,19 @@ class TestLogDecision:
         entry = json.loads(Path(log_file).read_text().splitlines()[0])
         assert entry["duration_ms"] == 3.1
 
+    def test_long_command_truncated(self, tmp_path: Path) -> None:
+        log_file = str(tmp_path / "test.jsonl")
+        log_mod.log_decision(
+            log_file=log_file,
+            tool="Bash",
+            decision="recorded",
+            rule="post:^x\\b",
+            command="A" * 5000,
+        )
+        entry = json.loads(Path(log_file).read_text().splitlines()[0])
+        assert entry["command"].endswith("... (truncated)")
+        assert len(entry["command"]) < 600
+
     def test_tilde_expansion(self, isolated_home: Path) -> None:
         """Verify ~ expands to the fake home, not the real one."""
         log_mod.log_decision(
@@ -149,18 +162,36 @@ class TestRotateLog:
     def test_rotates_over_limit_keeps_tail(self, tmp_path: Path) -> None:
         p = tmp_path / "log.jsonl"
         p.write_text("".join(f"line-{i}\n" for i in range(100)))
-        log_mod.rotate_log(p, max_bytes=10, keep_lines=5)
+        # max_bytes big enough for 5 lines, so keep_lines is the binding limit.
+        log_mod.rotate_log(p, max_bytes=50, keep_lines=5)
         lines = p.read_text().splitlines()
         assert lines == ["line-95", "line-96", "line-97", "line-98", "line-99"]
+
+    def test_byte_budget_trims_below_keep_lines_and_converges(self, tmp_path: Path) -> None:
+        # Lines are large: keep_lines would retain more than max_bytes allows,
+        # so rotation must drop further and the result must fit the budget.
+        p = tmp_path / "log.jsonl"
+        p.write_text("".join(("x" * 100 + f"-{i}\n") for i in range(20)))
+        log_mod.rotate_log(p, max_bytes=250, keep_lines=15)
+        data = p.read_text()
+        assert len(data.encode()) <= 250
+        lines = data.splitlines()
+        assert len(lines) < 15  # byte budget forced fewer than keep_lines
+        assert lines[-1].endswith("-19")  # newest line retained
+        # Idempotent: a second pass over the now-small file is a no-op.
+        before = p.read_text()
+        log_mod.rotate_log(p, max_bytes=250, keep_lines=15)
+        assert p.read_text() == before
 
     def test_missing_file_no_crash(self, tmp_path: Path) -> None:
         log_mod.rotate_log(tmp_path / "nope.jsonl", max_bytes=1, keep_lines=1)
 
     def test_log_decision_triggers_rotation(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        # Force a tiny threshold so a single prior write rotates on next append.
+        # Small threshold so the prior content rotates on next append; big enough
+        # that KEEP_LINES (not the byte budget) is what binds.
         log_file = str(tmp_path / "log.jsonl")
         (tmp_path / "log.jsonl").write_text("".join(f"old-{i}\n" for i in range(50)))
-        monkeypatch.setattr(log_mod, "MAX_LOG_BYTES", 10)
+        monkeypatch.setattr(log_mod, "MAX_LOG_BYTES", 200)
         monkeypatch.setattr(log_mod, "KEEP_LINES", 3)
         log_mod.log_decision(log_file=log_file, tool="Bash", decision="recorded", rule="post:^git\\b")
         lines = Path(log_file).read_text().splitlines()
