@@ -20,28 +20,31 @@ import contextlib
 import fcntl
 import os
 import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
 
 def atomic_write_text(path: Path, text: str) -> None:
     """Write ``text`` to ``path`` atomically via a temp file and ``os.replace``.
 
-    The temp file is created in the same directory (so ``os.replace`` is a
-    rename within one filesystem, which is atomic). On any failure the temp
-    file is removed and the original ``path`` is left untouched.
+    If ``path`` is a symlink, its real target is written (``os.replace`` would
+    otherwise replace the link itself, silently severing a stowed/chezmoi'd
+    file from its source). The temp file is created in the target's directory so
+    ``os.replace`` is a rename within one filesystem, which is atomic. On any
+    failure the temp file is removed and the original file is left untouched.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    target = Path(os.path.realpath(path))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        os.replace(tmp, target)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -57,10 +60,13 @@ def file_lock(lock_path: Path) -> Iterator[None]:
     ``flock`` on a dedicated lock file -- distinct open file descriptions
     mutually exclude even within one process, so threads serialize too.
 
-    Best-effort: if the lock can't be acquired (unusual filesystem, EINTR), the
-    block still runs. Callers must pair this with ``atomic_write_text`` so that
-    even an un-serialized writer cannot corrupt the file -- it can at worst lose
-    its own update, never truncate the file for a reader.
+    Best-effort: if ``flock`` is unavailable on the filesystem, the block still
+    runs unserialized. Paired with ``atomic_write_text``, the file can never be
+    truncated or read torn -- but unserialized concurrent writers CAN lose
+    updates (one read-modify-write overwriting another's change), not merely
+    "their own". On local filesystems (APFS, ext4, tmpfs) ``flock`` is reliable
+    and this degradation does not occur; it only matters on exotic/network FS
+    where ``flock`` is a no-op or errors.
     """
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     lock_file = open(lock_path, "w")  # noqa: SIM115 -- released in finally

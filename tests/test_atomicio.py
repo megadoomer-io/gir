@@ -28,6 +28,18 @@ class TestAtomicWriteText:
         atomicio.atomic_write_text(p, "x")
         assert p.read_text() == "x"
 
+    def test_writes_through_symlink(self, tmp_path: Path) -> None:
+        # os.replace would sever a symlink; we must write through to the target
+        # (a stowed/chezmoi'd settings.json must stay linked to its source).
+        real = tmp_path / "real.json"
+        real.write_text("old")
+        link = tmp_path / "link.json"
+        link.symlink_to(real)
+        atomicio.atomic_write_text(link, "new")
+        assert link.is_symlink()  # link preserved
+        assert real.read_text() == "new"  # target updated through the link
+        assert link.read_text() == "new"
+
     def test_no_temp_files_left_behind(self, tmp_path: Path) -> None:
         # Use a dedicated dir (the isolated_home fixture populates tmp_path).
         d = tmp_path / "sub"
