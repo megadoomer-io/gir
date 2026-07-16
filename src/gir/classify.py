@@ -39,11 +39,18 @@ WRITE_HINTS = frozenset({
 
 # Nouns that imply the call writes bytes to the local filesystem (downloads,
 # media/thumbnail exports), even when the verb reads (e.g. "getImages",
-# "getSlideThumbnail"). These are NOT safe to auto-promote, so they classify as
-# writes -- biasing toward "ask the human" when a read verb has a side effect.
+# "getSlideThumbnail"). These classify as writes -- NOT safe to auto-promote --
+# UNLESS a query/metadata qualifier below is also present, which marks the noun
+# as incidental to a read (e.g. "image_search", "get_image_metadata").
 SIDE_EFFECT_TOKENS = frozenset({
     "image", "images", "thumbnail", "thumbnails", "screenshot", "screenshots",
     "photo", "photos", "media", "attachment", "attachments", "blob", "backup",
+})
+
+# When one of these appears alongside a side-effect noun, the call is a
+# query/metadata read (returns URLs/records), not a bulk local download.
+READ_QUALIFIERS = frozenset({
+    "search", "list", "query", "find", "count", "metadata", "status", "info",
 })
 
 
@@ -56,8 +63,10 @@ def infer_mcp_action_type(tool_name: str) -> str | None:
     Precedence, all biasing toward "not safe to auto-promote":
       1. a write verb anywhere -> ``service_write`` (if a tool both reads and
          writes, treat it as a write);
-      2. a side-effect noun (downloads/media/thumbnail) -> ``service_write``,
-         even when the verb reads, because the call writes bytes locally;
+      2. a side-effect noun (downloads/media/thumbnail) with no query/metadata
+         qualifier -> ``service_write``, because the call writes bytes locally
+         ("getImages"); a qualifier ("image_search", "get_image_metadata")
+         marks the noun incidental to a read;
       3. a read verb -> ``service_read``;
       4. no recognizable verb -> ``service_write`` (never auto-allow the unknown).
 
@@ -75,7 +84,7 @@ def infer_mcp_action_type(tool_name: str) -> str | None:
         words.update(w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?=[A-Z]|$)", seg))
     if words & WRITE_HINTS:
         return "service_write"
-    if words & SIDE_EFFECT_TOKENS:
+    if (words & SIDE_EFFECT_TOKENS) and not (words & READ_QUALIFIERS):
         return "service_write"
     if words & READ_HINTS:
         return "service_read"

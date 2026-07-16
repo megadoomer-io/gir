@@ -54,6 +54,18 @@ class TestInferMcpActionType:
         ]:
             assert classify_mod.infer_mcp_action_type(tool) == "service_write", tool
 
+    def test_side_effect_noun_with_query_qualifier_stays_read(self) -> None:
+        # A media noun in a query/metadata call is incidental -- these return
+        # URLs/records, not local downloads, so they remain promotable reads.
+        for tool in [
+            "mcp__brave-search__brave_image_search",
+            "mcp__x__get_image_metadata",
+            "mcp__x__search_photos",
+            "mcp__x__list_attachments",
+            "mcp__x__get_backup_status",
+        ]:
+            assert classify_mod.infer_mcp_action_type(tool) == "service_read", tool
+
     def test_plain_reads_still_read(self) -> None:
         # Tightening must not misclassify genuine reads.
         for tool in [
