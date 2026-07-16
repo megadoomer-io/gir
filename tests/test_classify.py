@@ -1,0 +1,46 @@
+"""Tests for read/write intent classification."""
+
+from __future__ import annotations
+
+import gir.classify as classify_mod
+
+
+class TestInferMcpActionType:
+    def test_non_mcp_returns_none(self) -> None:
+        assert classify_mod.infer_mcp_action_type("Bash") is None
+        assert classify_mod.infer_mcp_action_type("Read") is None
+        assert classify_mod.infer_mcp_action_type("^git\\s+push\\b") is None
+
+    def test_read_verb_is_service_read(self) -> None:
+        assert classify_mod.infer_mcp_action_type("mcp__plugin_github_github__list_issues") == "service_read"
+        assert classify_mod.infer_mcp_action_type("mcp__pagerduty-mcp__get_incident") == "service_read"
+
+    def test_camelcase_read_verb(self) -> None:
+        # toolManager_getTools -> "get" hint buried in camelCase
+        assert classify_mod.infer_mcp_action_type("mcp__nexus-general__toolManager_getTools") == "service_read"
+
+    def test_write_verb_is_service_write(self) -> None:
+        assert classify_mod.infer_mcp_action_type("mcp__plugin_github_github__create_issue") == "service_write"
+        assert classify_mod.infer_mcp_action_type("mcp__plugin_slack_slack__slack_send_message") == "service_write"
+
+    def test_write_wins_over_read(self) -> None:
+        # A method with both a read and a write verb defaults to write (safer).
+        assert classify_mod.infer_mcp_action_type("mcp__x__get_and_update_thing") == "service_write"
+
+    def test_unknown_verb_defaults_to_write(self) -> None:
+        # No recognizable verb -> never auto-classify as read-only.
+        assert classify_mod.infer_mcp_action_type("mcp__x__frobnicate") == "service_write"
+
+    def test_too_few_segments_defaults_to_write(self) -> None:
+        assert classify_mod.infer_mcp_action_type("mcp__server") == "service_write"
+
+
+class TestIsReadonlyMcp:
+    def test_readonly_true_for_read_tool(self) -> None:
+        assert classify_mod.is_readonly_mcp("mcp__plugin_github_github__list_issues") is True
+
+    def test_readonly_false_for_write_tool(self) -> None:
+        assert classify_mod.is_readonly_mcp("mcp__plugin_github_github__create_issue") is False
+
+    def test_readonly_false_for_non_mcp(self) -> None:
+        assert classify_mod.is_readonly_mcp("Bash") is False
