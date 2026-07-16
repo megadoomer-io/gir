@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import gir.log as log_mod
+
+if TYPE_CHECKING:
+    import pytest
 
 
 class TestLogDecision:
@@ -133,3 +137,33 @@ class TestLogDecision:
             decision="allow",
             rule="default",
         )
+
+
+class TestRotateLog:
+    def test_no_rotation_under_limit(self, tmp_path: Path) -> None:
+        p = tmp_path / "log.jsonl"
+        p.write_text("a\nb\nc\n")
+        log_mod.rotate_log(p, max_bytes=1_000_000, keep_lines=2)
+        assert p.read_text() == "a\nb\nc\n"
+
+    def test_rotates_over_limit_keeps_tail(self, tmp_path: Path) -> None:
+        p = tmp_path / "log.jsonl"
+        p.write_text("".join(f"line-{i}\n" for i in range(100)))
+        log_mod.rotate_log(p, max_bytes=10, keep_lines=5)
+        lines = p.read_text().splitlines()
+        assert lines == ["line-95", "line-96", "line-97", "line-98", "line-99"]
+
+    def test_missing_file_no_crash(self, tmp_path: Path) -> None:
+        log_mod.rotate_log(tmp_path / "nope.jsonl", max_bytes=1, keep_lines=1)
+
+    def test_log_decision_triggers_rotation(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Force a tiny threshold so a single prior write rotates on next append.
+        log_file = str(tmp_path / "log.jsonl")
+        (tmp_path / "log.jsonl").write_text("".join(f"old-{i}\n" for i in range(50)))
+        monkeypatch.setattr(log_mod, "MAX_LOG_BYTES", 10)
+        monkeypatch.setattr(log_mod, "KEEP_LINES", 3)
+        log_mod.log_decision(log_file=log_file, tool="Bash", decision="recorded", rule="post:^git\\b")
+        lines = Path(log_file).read_text().splitlines()
+        # 3 kept from the old tail + 1 new line.
+        assert len(lines) == 4
+        assert lines[-1].startswith('{"ts"')

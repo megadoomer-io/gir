@@ -8,6 +8,28 @@ import sys
 import time
 from pathlib import Path
 
+# The decision log grows one line per tool call and would otherwise be
+# unbounded. When it exceeds MAX_BYTES, keep only the most recent KEEP_LINES.
+MAX_LOG_BYTES = 5_000_000
+KEEP_LINES = 2000
+
+
+def rotate_log(path: Path, max_bytes: int = MAX_LOG_BYTES, keep_lines: int = KEEP_LINES) -> None:
+    """Trim the log to the last ``keep_lines`` lines if it exceeds ``max_bytes``.
+
+    Best-effort: any error is swallowed so logging never breaks a tool call.
+    """
+    try:
+        if not path.exists() or path.stat().st_size <= max_bytes:
+            return
+        with open(path) as f:
+            lines = f.readlines()
+        tail = lines[-keep_lines:]
+        with open(path, "w") as f:
+            f.writelines(tail)
+    except OSError:
+        pass
+
 
 def log_decision(
     *,
@@ -27,6 +49,8 @@ def log_decision(
         resolved.parent.mkdir(parents=True, exist_ok=True)
     except OSError:
         return
+
+    rotate_log(resolved, MAX_LOG_BYTES, KEEP_LINES)
 
     entry: dict[str, object] = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

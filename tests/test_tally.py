@@ -159,3 +159,61 @@ class TestProjectSlug:
     def test_returns_repo_name_in_git(self) -> None:
         slug = tally_mod.project_slug("/Users/mike.dougherty/src/github.com/megadoomer-io/gir")
         assert slug == "gir"
+
+
+class TestProjectsWithSkeleton:
+    def test_counts_projects_meeting_threshold(self, tmp_path: Path) -> None:
+        store = tally_mod.TallyStore()
+        store.record(action_type="service_read", skeleton="mcp__x__get", project="a", config_dir=tmp_path)
+        store.record(action_type="service_read", skeleton="mcp__x__get", project="a", config_dir=tmp_path)
+        store.record(action_type="service_read", skeleton="mcp__x__get", project="b", config_dir=tmp_path)
+        assert tally_mod.TallyStore.projects_with_skeleton("mcp__x__get", 2, config_dir=tmp_path) == ["a"]
+        assert tally_mod.TallyStore.projects_with_skeleton("mcp__x__get", 1, config_dir=tmp_path) == ["a", "b"]
+
+    def test_sums_across_action_types(self, tmp_path: Path) -> None:
+        # Same skeleton recorded under two action types in one project must sum.
+        store = tally_mod.TallyStore()
+        store.record(action_type="unknown", skeleton="mcp__x__get", project="a", config_dir=tmp_path)
+        store.record(action_type="service_read", skeleton="mcp__x__get", project="a", config_dir=tmp_path)
+        assert tally_mod.TallyStore.projects_with_skeleton("mcp__x__get", 2, config_dir=tmp_path) == ["a"]
+
+    def test_ignores_other_skeletons(self, tmp_path: Path) -> None:
+        store = tally_mod.TallyStore()
+        store.record(action_type="service_read", skeleton="mcp__y__list", project="a", config_dir=tmp_path)
+        assert tally_mod.TallyStore.projects_with_skeleton("mcp__x__get", 1, config_dir=tmp_path) == []
+
+    def test_empty_directory(self, tmp_path: Path) -> None:
+        assert tally_mod.TallyStore.projects_with_skeleton("mcp__x__get", 1, config_dir=tmp_path) == []
+
+
+class TestAggregateSkeletons:
+    def test_rolls_up_counts_and_projects(self, tmp_path: Path) -> None:
+        store = tally_mod.TallyStore()
+        # record() keeps the most recent command per project; "long command here"
+        # is recorded last for project a so it is the stored sample there.
+        store.record(action_type="service_read", skeleton="mcp__x__get", command="c", project="a",
+                     config_dir=tmp_path)
+        store.record(action_type="service_read", skeleton="mcp__x__get", command="long command here",
+                     project="a", config_dir=tmp_path)
+        store.record(action_type="service_read", skeleton="mcp__x__get", command="c", project="b",
+                     config_dir=tmp_path)
+        store.record(action_type="service_read", skeleton="mcp__y__list", command="c", project="a",
+                     config_dir=tmp_path)
+        stats = tally_mod.aggregate_skeletons(config_dir=tmp_path)
+        by_skel = {s.skeleton: s for s in stats}
+        assert by_skel["mcp__x__get"].total_count == 3
+        assert sorted(by_skel["mcp__x__get"].projects) == ["a", "b"]
+        # Longest per-project sample kept for display.
+        assert by_skel["mcp__x__get"].last_command == "long command here"
+        assert by_skel["mcp__y__list"].total_count == 1
+
+    def test_sorted_by_total_desc(self, tmp_path: Path) -> None:
+        store = tally_mod.TallyStore()
+        for _ in range(3):
+            store.record(action_type="service_read", skeleton="mcp__big__get", project="a", config_dir=tmp_path)
+        store.record(action_type="service_read", skeleton="mcp__small__get", project="a", config_dir=tmp_path)
+        stats = tally_mod.aggregate_skeletons(config_dir=tmp_path)
+        assert stats[0].skeleton == "mcp__big__get"
+
+    def test_empty_directory(self, tmp_path: Path) -> None:
+        assert tally_mod.aggregate_skeletons(config_dir=tmp_path) == []
