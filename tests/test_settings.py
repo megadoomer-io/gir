@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from typing import TYPE_CHECKING
 
 import gir.settings as settings_mod
@@ -111,3 +112,32 @@ class TestAddEntries:
         _write_settings(p, [])
         result = settings_mod.add_entries(["mcp__x__get", "mcp__x__get"], path=p, backup=False)
         assert result.added == ["mcp__x__get"]
+
+    def test_concurrent_writers_both_survive(self, tmp_path: Path) -> None:
+        # Two gir writers adding different tools must not clobber each other.
+        p = tmp_path / "settings.json"
+        _write_settings(p, ["Bash(*)"])
+
+        def add(tool: str) -> None:
+            for _ in range(20):
+                settings_mod.add_entries([tool], path=p, backup=False)
+
+        threads = [
+            threading.Thread(target=add, args=("mcp__a__get",)),
+            threading.Thread(target=add, args=("mcp__b__list",)),
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        allow = settings_mod.load_allow(p)
+        assert "mcp__a__get" in allow
+        assert "mcp__b__list" in allow
+        assert "Bash(*)" in allow
+
+    def test_missing_file_raises(self, tmp_path: Path) -> None:
+        import pytest
+
+        with pytest.raises(RuntimeError):
+            settings_mod.add_entries(["mcp__x__get"], path=tmp_path / "nope.json", backup=False)

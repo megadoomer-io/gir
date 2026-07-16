@@ -23,6 +23,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import gir.atomicio as atomicio
+
 
 def default_settings_path() -> Path:
     """Resolve ``~/.claude/settings.json`` (honors a redirected HOME)."""
@@ -75,37 +77,52 @@ class AddResult:
     backup_path: Path | None = None
 
 
+def _load_settings(path: Path) -> dict[str, object]:
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError) as err:
+        raise RuntimeError(f"cannot read settings file {path}: {err}") from err
+    if not isinstance(data, dict):
+        raise RuntimeError(f"settings file {path} is not a JSON object")
+    return data
+
+
+def _allow_list(data: dict[str, object], path: Path) -> list[str]:
+    perms = data.setdefault("permissions", {})
+    if not isinstance(perms, dict):
+        raise RuntimeError(f"permissions is not an object in {path}")
+    allow = perms.setdefault("allow", [])
+    if not isinstance(allow, list):
+        raise RuntimeError(f"permissions.allow is not a list in {path}")
+    return allow
+
+
 def add_entries(
     entries: list[str],
     path: Path | None = None,
     *,
     backup: bool = True,
 ) -> AddResult:
-    """Append ``entries`` to ``permissions.allow``, skipping already-covered ones.
+    """Add ``entries`` to ``permissions.allow``, skipping already-covered ones.
 
-    Preserves the existing list order and appends new entries (sorted) at the
-    end, so the diff is minimal. Writes a timestamped backup alongside the
-    settings file before modifying it (unless ``backup=False``). Existing
-    entries and entries already covered by a server wildcard are skipped.
+    New entries are appended (sorted) after the existing ones. The whole file is
+    re-serialized with 2-space indentation, so formatting/key order is
+    normalized -- but the ``allow`` list's existing order is preserved and only
+    additive changes are made.
 
-    Returns an :class:`AddResult` describing what changed. Makes no write when
-    nothing new is added.
+    Safety: a timestamped backup is written first (unless ``backup=False``);
+    the settings file is then re-read under a lock and written atomically, so a
+    permission the user (or another writer) added between the initial read and
+    the write is not clobbered, and a crash mid-write cannot truncate the live
+    file. Entries already present or covered by a ``mcp__<server>__*`` wildcard
+    are skipped. Makes no write when nothing new is added.
     """
     resolved = path or default_settings_path()
     result = AddResult()
 
-    try:
-        with open(resolved) as f:
-            data = json.load(f)
-    except (json.JSONDecodeError, OSError) as err:
-        raise RuntimeError(f"cannot read settings file {resolved}: {err}") from err
-
-    perms = data.setdefault("permissions", {})
-    if not isinstance(perms, dict):
-        raise RuntimeError(f"permissions is not an object in {resolved}")
-    allow = perms.setdefault("allow", [])
-    if not isinstance(allow, list):
-        raise RuntimeError(f"permissions.allow is not a list in {resolved}")
+    data = _load_settings(resolved)
+    allow = _allow_list(data, resolved)
 
     to_add: list[str] = []
     seen = set(allow)
@@ -125,11 +142,15 @@ def add_entries(
         shutil.copy2(resolved, backup_path)
         result.backup_path = backup_path
 
-    allow.extend(sorted(to_add))
-    result.added = to_add
-
-    with open(resolved, "w") as f:
-        json.dump(data, f, indent=2)
-        f.write("\n")
+    with atomicio.file_lock(resolved.with_name(f".{resolved.name}.gir-lock")):
+        # Re-read inside the lock so we merge onto the freshest file, preserving
+        # any allow entry added externally since our initial read.
+        fresh = _load_settings(resolved)
+        fresh_allow = _allow_list(fresh, resolved)
+        final = [e for e in to_add if not is_allowed(e, fresh_allow) and e not in fresh_allow]
+        if final:
+            fresh_allow.extend(sorted(final))
+            atomicio.atomic_write_text(resolved, json.dumps(fresh, indent=2) + "\n")
+        result.added = final
 
     return result
