@@ -136,21 +136,23 @@ def add_entries(
     if not to_add:
         return result
 
-    if backup:
-        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
-        backup_path = resolved.with_name(f"{resolved.name}.gir-bak-{stamp}")
-        shutil.copy2(resolved, backup_path)
-        result.backup_path = backup_path
-
     with atomicio.file_lock(resolved.with_name(f".{resolved.name}.gir-lock")):
         # Re-read inside the lock so we merge onto the freshest file, preserving
         # any allow entry added externally since our initial read.
         fresh = _load_settings(resolved)
         fresh_allow = _allow_list(fresh, resolved)
         final = [e for e in to_add if not is_allowed(e, fresh_allow) and e not in fresh_allow]
-        if final:
-            fresh_allow.extend(sorted(final))
-            atomicio.atomic_write_text(resolved, json.dumps(fresh, indent=2) + "\n")
+        if not final:
+            # A concurrent writer added everything we would have; nothing to do,
+            # so don't leave a spurious backup behind.
+            return result
+        if backup:
+            stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
+            backup_path = resolved.with_name(f"{resolved.name}.gir-bak-{stamp}-{os.getpid()}")
+            shutil.copy2(resolved, backup_path)
+            result.backup_path = backup_path
+        fresh_allow.extend(sorted(final))
+        atomicio.atomic_write_text(resolved, json.dumps(fresh, indent=2) + "\n")
         result.added = final
 
     return result
