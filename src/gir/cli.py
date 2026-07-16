@@ -49,6 +49,7 @@ def _cmd_promote(min_count: int, min_projects: int, apply: bool) -> int:
     for c in cands:
         print(f"{c.total_count:>7}  {len(c.projects):>8}  {c.tool}")
     print("(Bash/Read/Edit/Write are already globally allowed, so they're skipped.)")
+    print("Read-only is inferred from the tool name — review each before applying.")
 
     if not apply:
         print(

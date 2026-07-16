@@ -34,6 +34,31 @@ class TestInferMcpActionType:
     def test_too_few_segments_defaults_to_write(self) -> None:
         assert classify_mod.infer_mcp_action_type("mcp__server") == "service_write"
 
+    def test_expanded_write_verbs(self) -> None:
+        for method in ["search_and_replace", "find_and_rename", "list_and_purge",
+                       "download_file", "upload_blob", "export_data", "trigger_build"]:
+            assert classify_mod.infer_mcp_action_type(f"mcp__x__{method}") == "service_write", method
+
+    def test_read_verb_with_side_effect_noun_is_write(self) -> None:
+        # Real offenders: read verb ("get") but writes bytes to a local path.
+        for tool in [
+            "mcp__google-workspace-work__slides_getImages",
+            "mcp__google-workspace-work__slides_getSlideThumbnail",
+            "mcp__google-workspace-work__gmail_downloadAttachment",
+            "mcp__google-workspace-work__drive_downloadFile",
+        ]:
+            assert classify_mod.infer_mcp_action_type(tool) == "service_write", tool
+
+    def test_plain_reads_still_read(self) -> None:
+        # Tightening must not misclassify genuine reads.
+        for tool in [
+            "mcp__plugin_github_github__get_file_contents",
+            "mcp__plugin_github_github__list_issues",
+            "mcp__google-workspace-work__gmail_get",
+            "mcp__pagerduty-mcp__get_incident",
+        ]:
+            assert classify_mod.infer_mcp_action_type(tool) == "service_read", tool
+
 
 class TestIsReadonlyMcp:
     def test_readonly_true_for_read_tool(self) -> None:

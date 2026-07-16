@@ -26,6 +26,24 @@ WRITE_HINTS = frozenset({
     "allow", "deny", "exec", "run", "start", "stop", "restart", "scale",
     "merge", "close", "transition", "assign", "move", "archive", "use",
     "push", "forward", "send", "schedule", "drain", "cordon", "uncordon",
+    # Mutating verbs the original set missed -- each is a real MCP method verb.
+    "replace", "rename", "trash", "purge", "upload", "download", "sync",
+    "publish", "revoke", "grant", "enable", "disable", "toggle", "reset",
+    "clear", "flush", "rotate", "trigger", "dispatch", "execute", "invoke",
+    "kill", "terminate", "destroy", "wipe", "truncate", "insert", "duplicate",
+    "import", "export", "rerun", "retry", "approve", "reject", "request",
+    "subscribe", "unsubscribe", "cancel", "complete", "resolve", "reopen",
+    "contribute", "withdraw", "block", "unblock", "mute", "unmute", "comment",
+    "react", "star", "pin", "lock", "unlock",
+})
+
+# Nouns that imply the call writes bytes to the local filesystem (downloads,
+# media/thumbnail exports), even when the verb reads (e.g. "getImages",
+# "getSlideThumbnail"). These are NOT safe to auto-promote, so they classify as
+# writes -- biasing toward "ask the human" when a read verb has a side effect.
+SIDE_EFFECT_TOKENS = frozenset({
+    "image", "images", "thumbnail", "thumbnails", "screenshot", "screenshots",
+    "photo", "photos", "media", "attachment", "attachments", "blob", "backup",
 })
 
 
@@ -35,10 +53,13 @@ def infer_mcp_action_type(tool_name: str) -> str | None:
     Scans all words in the method name for hint matches, not just the first --
     handles patterns like ``toolManager_getTools`` or ``slack_read_channel``.
 
-    A write hint anywhere wins over a read hint (safer default: if a tool both
-    reads and writes, treat it as a write). Tools with no recognizable verb
-    default to ``service_write`` so promotion never auto-allows an unclassified
-    tool as read-only.
+    Precedence, all biasing toward "not safe to auto-promote":
+      1. a write verb anywhere -> ``service_write`` (if a tool both reads and
+         writes, treat it as a write);
+      2. a side-effect noun (downloads/media/thumbnail) -> ``service_write``,
+         even when the verb reads, because the call writes bytes locally;
+      3. a read verb -> ``service_read``;
+      4. no recognizable verb -> ``service_write`` (never auto-allow the unknown).
 
     Returns ``None`` for non-MCP tools.
     """
@@ -53,6 +74,8 @@ def infer_mcp_action_type(tool_name: str) -> str | None:
     for seg in segments:
         words.update(w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?=[A-Z]|$)", seg))
     if words & WRITE_HINTS:
+        return "service_write"
+    if words & SIDE_EFFECT_TOKENS:
         return "service_write"
     if words & READ_HINTS:
         return "service_read"
