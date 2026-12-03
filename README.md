@@ -92,6 +92,8 @@ One tally file per project, keyed by skeleton:
 
 Each entry tracks the skeleton (generalized pattern or tool name), a read/write action type (used to filter MCP tools for promotion), the count, and the last concrete command seen. Consumers aggregate by skeleton, so a tool whose inferred read/write type changed over time still totals correctly.
 
+Counts recorded before v0.4.0 (2026-07-16) are not comparable with later ones. Earlier versions only recorded a call when it matched an "ask" entry in nah's log, and that log stopped updating once nah was no longer wired as a hook, so older tallies undercount and skew toward whatever nah used to ask about. Treat them as noise when reading `gir stats` or choosing `gir promote` thresholds.
+
 ## Skeleton extraction
 
 GIR generalizes specific Bash commands into reusable patterns so the tally accumulates meaningfully:
